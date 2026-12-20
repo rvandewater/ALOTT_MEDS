@@ -71,24 +71,21 @@ def test_constant_codes_are_plain_literals():
 
 
 def test_death_is_the_discharge_of_an_encounter_with_a_deceased_order():
-    """MEDS_DEATH is a conditional literal on the admission table, at the discharge time, emitted only where
-    the join to `orders` found a "DISCHARGE DECEASED PATIENT" order (PROC_ID 10228843) in the encounter."""
+    """MEDS_DEATH is a conditional literal on the orders table: an order with PROC_ID 10228843 ("DISCHARGE
+    DECEASED PATIENT"), compared as text, at the discharge time of its ordering encounter, joined from the
+    admission table."""
     cfg = yaml.safe_load(CONFIG_FP.read_text())
-    admission = cfg["emr-datasets/admission"]
-    death = admission["death"]
-    assert death["code"] == "'MEDS_DEATH' if $orderingOffsetDate > 0"
-    assert death["time"] == admission["discharge"]["time"]
-    assert death["hadm_id"] == admission["discharge"]["hadm_id"] == "$aCSN"
-    assert admission["_table"]["cols"] == {"_discharge_deceased_proc_id": "10228843"}
-    join = admission["_table"]["joins"]["emr-datasets/orders"]
-    assert join == {
-        "left_on": ["aCSN", "_discharge_deceased_proc_id"],
-        "right_on": ["ordering_aCSN", "PROC_ID"],
-        "cols": {"orderingOffsetDate": "count"},
+    orders, admission = cfg["emr-datasets/orders"], cfg["emr-datasets/admission"]
+    death = orders["death"]
+    assert death["code"] == "'MEDS_DEATH' if $PROC_ID::str == '10228843'"
+    assert death["time"] == admission["discharge"]["time"] == '$dischOffset::"%Y-%m-%d %H:%M:%S"'
+    assert death["hadm_id"] == orders["order"]["hadm_id"] == "$ordering_aCSN"
+    assert orders["_table"]["joins"] == {
+        "emr-datasets/admission": {"left_on": "ordering_aCSN", "right_on": "aCSN", "cols": ["dischOffset"]}
     }
     # The death is the only MEDS_DEATH and the only conditional code in the spec.
     conditional = [f"{t}/{n}" for t, n, e in _events() if " if " in e["code"]]
-    assert conditional == ["emr-datasets/admission/death"]
+    assert conditional == ["emr-datasets/orders/death"]
 
 
 def test_unit_metadata_comes_from_the_dose_unit_columns():

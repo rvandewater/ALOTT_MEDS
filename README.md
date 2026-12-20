@@ -147,7 +147,7 @@ for the drug in any unit. `MEDICATION//END` codes have no dose and do not end in
 | ------------------------------------------------ | ------------ | --------------------- | --------------------------------------------------------------------------------------- |
 | `HOSPITAL_ADMISSION//<admission type>//<source>` | admission    | admission             | reason for visit in `text_value`                                                        |
 | `HOSPITAL_DISCHARGE//<destination>`              | admission    | discharge             |                                                                                         |
-| `MEDS_DEATH`                                     | admission    | discharge             | only for an encounter with a "DISCHARGE DECEASED PATIENT" order (see [Deaths](#deaths)) |
+| `MEDS_DEATH`                                     | orders       | discharge             | only for an encounter with a "DISCHARGE DECEASED PATIENT" order (see [Deaths](#deaths)) |
 | `DIAGNOSIS//ICD//10CM//<ICD-10-CM code>`         | admission    | discharge             | diagnosis text; `diagnosis_rank` `PRIMARY` or `SECONDARY`                               |
 | `<FIELD>//<value>`                               | demographics | static                | `FIELD` is `GENDER`, `MARITAL_STATUS`, `RACE`, `ETHNICITY`, `LANGUAGE` or `BLOOD_TYPE`  |
 | `ALLERGY//<allergen>`                            | allergy      | static                | reaction in `text_value`                                                                |
@@ -368,9 +368,11 @@ is home, other, a hospice, an OSU facility or missing, and the admission table h
 disposition column (the authors' release code exports none). The one death marker is the Epic order "DISCHARGE DECEASED PATIENT"
 (`orders.PROC_ID` 10228843, extracted as `ORDER//ORDERED//Discharge//10228843`), placed in the
 encounter the patient died in. Like every order it carries only a date, and it sits at 23:59:59, after
-the discharge in most stays. So the spec joins the orders to the admission table by encounter
-(`aCSN` = `ordering_aCSN`) and writes `MEDS_DEATH`, with the encounter's `hadm_id`, at the
-**discharge time** of every encounter that has one. The discharge event keeps its destination. A
+the discharge in most stays. So the orders table joins each order's encounter discharge time from
+the admission table (`ordering_aCSN` = `aCSN`), and every order with that PROC_ID writes
+`MEDS_DEATH`, with the encounter's `hadm_id`, at that **discharge time** (several orders in one
+encounter give one event; an encounter without an admission row gives none). PROC_ID is compared as
+text, so it does not matter whether the column is read as text or as an integer. The discharge event keeps its destination. A
 death at the discharge lets a task exclude discharges at which the patient is already dead and count
 in-hospital deaths.
 
