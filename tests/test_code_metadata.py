@@ -42,7 +42,7 @@ def test_every_family_is_described_except_diagnoses():
     assert described == {
         "HOSPITAL_ADMISSION", "HOSPITAL_DISCHARGE", "GENDER", "MARITAL_STATUS", "RACE", "ETHNICITY",
         "LANGUAGE", "BLOOD_TYPE", "ALLERGY", "FLOWSHEET", "ICU_ADMISSION", "ICU_DISCHARGE", "TRANSFER",
-        "MEDICATION", "LAB", "ORDER",
+        "MEDICATION", "LAB", "ORDER", "MEDS_DEATH",
     }  # fmt: skip
 
 
@@ -58,7 +58,7 @@ def test_constant_codes_are_plain_literals():
     literals = 0
     for table, name, event in _events():
         code = event["code"]
-        if "{" in code:
+        if "{" in code or " if " in code:
             continue
         assert re.fullmatch(r"'([A-Z_]+)'", code), (
             f"{table}/{name}: constant code is not a plain literal: {code}"
@@ -68,6 +68,24 @@ def test_constant_codes_are_plain_literals():
         )
         literals += 1
     assert literals == 3
+
+
+def test_death_is_the_discharge_of_an_encounter_with_a_deceased_order():
+    """MEDS_DEATH is a conditional literal on the orders table: an order with PROC_ID 10228843 ("DISCHARGE
+    DECEASED PATIENT"), compared as text, at the discharge time of its ordering encounter, joined from the
+    admission table."""
+    cfg = yaml.safe_load(CONFIG_FP.read_text())
+    orders, admission = cfg["emr-datasets/orders"], cfg["emr-datasets/admission"]
+    death = orders["death"]
+    assert death["code"] == "'MEDS_DEATH' if $PROC_ID::str == '10228843'"
+    assert death["time"] == admission["discharge"]["time"] == '$dischOffset::"%Y-%m-%d %H:%M:%S"'
+    assert death["hadm_id"] == orders["order"]["hadm_id"] == "$ordering_aCSN"
+    assert orders["_table"]["joins"] == {
+        "emr-datasets/admission": {"left_on": "ordering_aCSN", "right_on": "aCSN", "cols": ["dischOffset"]}
+    }
+    # The death is the only MEDS_DEATH and the only conditional code in the spec.
+    conditional = [f"{t}/{n}" for t, n, e in _events() if " if " in e["code"]]
+    assert conditional == ["emr-datasets/orders/death"]
 
 
 def test_unit_metadata_comes_from_the_dose_unit_columns():

@@ -335,6 +335,22 @@ emr-datasets/labs:
 emr-datasets/orders:
   # Every order type except labs. About half the rows carry a single result, with the same
   # `nan` resulting-encounter and 9999999 nonnumeric sentinels as labs.
+  #
+  # The release has no death time, and no discharge destination says died (they are home, other,
+  # a hospice, an OSU facility or missing). The one death marker is the Epic order "DISCHARGE
+  # DECEASED PATIENT" (PROC_ID 10228843), placed in the encounter the patient died in. It carries
+  # only a date (23:59:59, after the discharge in most stays), so the `death` block below puts
+  # MEDS_DEATH at that encounter's discharge time instead, joined from the admission table by the
+  # ordering encounter (one admission row per `aCSN`). Every order status counts: Epic closes open
+  # orders when a patient leaves, so most of these orders are `Canceled`, as are most ordinary
+  # "DISCHARGE PATIENT" orders, and stays with a canceled order are deaths as much as those with a
+  # completed one (see the README, Deaths).
+  _table:
+    joins:
+      emr-datasets/admission:
+        left_on: ordering_aCSN
+        right_on: aCSN
+        cols: [dischOffset]
   order:
     code: f"ORDER//ORDERED//{$Order_type ?? 'UNK'}//{$PROC_ID}"
     time: '$orderingOffsetDate::"%Y-%m-%d" @ 23:59:59'
@@ -353,6 +369,20 @@ emr-datasets/orders:
     _metadata:
       _self:
         description: $DESCRIPTION
+  # In-hospital death, at the discharge of the encounter the order was placed in; no event for any
+  # other order, or for an order whose encounter has no admission row (null time). PROC_ID is compared
+  # as text, so the block works whether the column is read as text or as an integer. Two such orders
+  # in one encounter give the same event once. A death followed by a later admission of the same
+  # subject (fewer than 10 in the release) is kept: the spec does not choose between the two.
+  death:
+    code: "'MEDS_DEATH' if $PROC_ID::str == '10228843'"
+    time: '$dischOffset::"%Y-%m-%d %H:%M:%S"'
+    hadm_id: $ordering_aCSN
+    _metadata:
+      _self:
+        description: >-
+          'Death in hospital: the encounter has an Epic DISCHARGE DECEASED PATIENT order (ALOTT
+          orders.PROC_ID 10228843, any order status); placed at its discharge time (admission.dischOffset)'
 
 # `emr-datasets/social_hx` (tobacco / alcohol / drug use) is not extracted: it has no event
 # time other than quit dates, and its `*_C` columns are Epic category codes whose labels are

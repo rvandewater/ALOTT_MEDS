@@ -152,6 +152,27 @@ def write_synthetic_input(root: Path) -> None:
             "ORD_VALUE": [None, *["see comment", "105"] * (n // 2)][:n],
         },
     }
+    # "DISCHARGE DECEASED PATIENT" orders (PROC_ID 10228843) mark the encounters a patient died in, whatever
+    # their status: a completed one (subject 2), a canceled one dated the day after the discharge
+    # (subject 3), and two in one encounter, one without a status (subject 4). Subject 5's order sits in
+    # an encounter the admission table does not have, so it marks no discharge. An ordinary "DISCHARGE
+    # PATIENT" order (subject 6) is no death.
+    extra = [
+        (2, 1002, "DISCHARGE DECEASED PATIENT", "10228843", "Completed", days[1]),
+        (3, 1003, "DISCHARGE DECEASED PATIENT", "10228843", "Canceled", "2020-01-05"),
+        (4, 1004, "DISCHARGE DECEASED PATIENT", "10228843", "Canceled", days[3]),
+        (4, 1004, "DISCHARGE DECEASED PATIENT", "10228843", None, days[3]),
+        (5, 9005, "DISCHARGE DECEASED PATIENT", "10228843", "Canceled", days[4]),
+        (6, 1006, "DISCHARGE PATIENT", "277", "Canceled", days[5]),
+    ]
+    orders = tables["orders"]
+    for subject, csn, description, proc_id, status, day in extra:
+        for col, value in {
+            "aMRN": subject, "ordering_aCSN": csn, "resulting_aCSN": "nan", "Order_type": "Discharge",
+            "DESCRIPTION": description, "PROC_ID": proc_id, "ORDER_STATUS_C": None, "order_status": status,
+            "orderingOffsetDate": day, "resultsOffsetDate": None, "ORD_NUM_VALUE": None, "ORD_VALUE": None,
+        }.items():  # fmt: skip
+            orders[col] = [*orders[col], value]
     for name, cols in tables.items():
         pl.DataFrame(cols).write_csv(emr / f"{name}.csv")
 
@@ -240,6 +261,20 @@ def test_e2e_synthetic():
         assert results.filter(pl.col("text_value") == "see comment")["numeric_value"].is_null().all()
         assert (results["numeric_value"].drop_nulls() == 105).all()
 
+        # An encounter with a "DISCHARGE DECEASED PATIENT" order, of any status, gets one MEDS_DEATH at its
+        # discharge time, with its hadm_id; the discharge event itself is unchanged. An order in an
+        # encounter without an admission row, and an ordinary discharge order, give none.
+        deaths = data.filter(pl.col("code") == "MEDS_DEATH").sort("subject_id")
+        assert deaths["subject_id"].to_list() == [2, 3, 4]
+        assert deaths["hadm_id"].to_list() == [1002, 1003, 1004]
+        discharges = data.filter(pl.col("code").str.starts_with("HOSPITAL_DISCHARGE//"))
+        assert discharges.height == N_SUBJECTS
+        at_discharge = deaths.join(discharges, on=["subject_id", "hadm_id", "time"], how="semi")
+        assert at_discharge.height == deaths.height
+        assert (deaths["time"].dt.strftime("%H:%M:%S") == "20:00:00").all()
+        deceased_orders = data.filter(pl.col("code") == "ORDER//ORDERED//Discharge//10228843")
+        assert deceased_orders.height == 5
+
         # Free-text values keep their numeric reading only where they have one. Epic uses
         # ORD_NUM_VALUE=9999999 when a lab result is non-numeric; that sentinel must stay null.
         flows = data.filter(pl.col("code") == "FLOWSHEET//8")
@@ -295,6 +330,9 @@ def test_e2e_synthetic():
             "Medication administration record (MAR) entry: FUROSEMIDE 40 MG TAB"
         )
         assert described["TRANSFER"].startswith("Start of a bed stay")
+        assert described["MEDS_DEATH"].startswith(
+            "Death in hospital: the encounter has an Epic DISCHARGE DECEASED"
+        )
         # Descriptions the release's own display names already supplied are unchanged.
         assert described["FLOWSHEET//8"] == "Pulse"
         assert described["LAB//RESULT//101//SODIUM"] == "BASIC METABOLIC PANEL - SODIUM"
