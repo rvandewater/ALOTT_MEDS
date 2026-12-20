@@ -143,23 +143,24 @@ in several units, or also without one, the code without the unit stays in `metad
 without events, as the parent of its per-unit codes (see [Code metadata](#code-metadata)); it stands
 for the drug in any unit. `MEDICATION//END` codes have no dose and do not end in a unit.
 
-| Code                                             | Table        | Time                  | Value and extra columns                                                                |
-| ------------------------------------------------ | ------------ | --------------------- | -------------------------------------------------------------------------------------- |
-| `HOSPITAL_ADMISSION//<admission type>//<source>` | admission    | admission             | reason for visit in `text_value`                                                       |
-| `HOSPITAL_DISCHARGE//<destination>`              | admission    | discharge             |                                                                                        |
-| `DIAGNOSIS//ICD//10CM//<ICD-10-CM code>`         | admission    | discharge             | diagnosis text; `diagnosis_rank` `PRIMARY` or `SECONDARY`                              |
-| `<FIELD>//<value>`                               | demographics | static                | `FIELD` is `GENDER`, `MARITAL_STATUS`, `RACE`, `ETHNICITY`, `LANGUAGE` or `BLOOD_TYPE` |
-| `ALLERGY//<allergen>`                            | allergy      | static                | reaction in `text_value`                                                               |
-| `FLOWSHEET//<FLO_MEAS_ID>`                       | flowsheet    | recorded              | reading or score; `flow_type`                                                          |
-| `ICU_ADMISSION`, `ICU_DISCHARGE`                 | icu          | start, end            |                                                                                        |
-| `TRANSFER`                                       | location     | start                 |                                                                                        |
-| `MEDICATION//START//<drug>//<dose unit>`         | medications  | start date, 23:59:59  | ordered dose (raw text if a range); `dose_unit`, `frequency`                           |
-| `MEDICATION//END//<drug>`                        | medications  | end date, 23:59:59    |                                                                                        |
-| `MEDICATION//MAR//<drug>//<action>//<dose unit>` | medications  | administration        | given dose; `dose_unit`, `route`                                                       |
-| `LAB//ORDERED//<PROC_ID>`                        | labs         | order date, 23:59:59  |                                                                                        |
-| `LAB//RESULT//<PROC_ID>//<component>`            | labs         | result date, 23:59:59 | result; `order_status`                                                                 |
-| `ORDER//ORDERED//<order type>//<PROC_ID>`        | orders       | order date, 23:59:59  | `order_status`                                                                         |
-| `ORDER//RESULT//<order type>//<PROC_ID>`         | orders       | result date, 23:59:59 | result; `order_status`                                                                 |
+| Code                                             | Table        | Time                  | Value and extra columns                                                                 |
+| ------------------------------------------------ | ------------ | --------------------- | --------------------------------------------------------------------------------------- |
+| `HOSPITAL_ADMISSION//<admission type>//<source>` | admission    | admission             | reason for visit in `text_value`                                                        |
+| `HOSPITAL_DISCHARGE//<destination>`              | admission    | discharge             |                                                                                         |
+| `MEDS_DEATH`                                     | admission    | discharge             | only for an encounter with a "DISCHARGE DECEASED PATIENT" order (see [Deaths](#deaths)) |
+| `DIAGNOSIS//ICD//10CM//<ICD-10-CM code>`         | admission    | discharge             | diagnosis text; `diagnosis_rank` `PRIMARY` or `SECONDARY`                               |
+| `<FIELD>//<value>`                               | demographics | static                | `FIELD` is `GENDER`, `MARITAL_STATUS`, `RACE`, `ETHNICITY`, `LANGUAGE` or `BLOOD_TYPE`  |
+| `ALLERGY//<allergen>`                            | allergy      | static                | reaction in `text_value`                                                                |
+| `FLOWSHEET//<FLO_MEAS_ID>`                       | flowsheet    | recorded              | reading or score; `flow_type`                                                           |
+| `ICU_ADMISSION`, `ICU_DISCHARGE`                 | icu          | start, end            |                                                                                         |
+| `TRANSFER`                                       | location     | start                 |                                                                                         |
+| `MEDICATION//START//<drug>//<dose unit>`         | medications  | start date, 23:59:59  | ordered dose (raw text if a range); `dose_unit`, `frequency`                            |
+| `MEDICATION//END//<drug>`                        | medications  | end date, 23:59:59    |                                                                                         |
+| `MEDICATION//MAR//<drug>//<action>//<dose unit>` | medications  | administration        | given dose; `dose_unit`, `route`                                                        |
+| `LAB//ORDERED//<PROC_ID>`                        | labs         | order date, 23:59:59  |                                                                                         |
+| `LAB//RESULT//<PROC_ID>//<component>`            | labs         | result date, 23:59:59 | result; `order_status`                                                                  |
+| `ORDER//ORDERED//<order type>//<PROC_ID>`        | orders       | order date, 23:59:59  | `order_status`                                                                          |
+| `ORDER//RESULT//<order type>//<PROC_ID>`         | orders       | result date, 23:59:59 | result; `order_status`                                                                  |
 
 ### Code metadata
 
@@ -354,11 +355,40 @@ reads as `pl.Map` and Polars 1 as a list of `key`/`value` structs. The plain ETL
     start and end, so an order yields one `START`, one `END` and one `MAR` event per
     administration.
 - **Orders** hold every order type except labs; roughly half carry a single result.
-- **Birth and death:** the release has no birth date, age or death time, so there are no
-    `MEDS_BIRTH` or `MEDS_DEATH` events.
+- **Birth and death:** the release has no birth date or age, so there are no `MEDS_BIRTH` events. It
+    has no death time either; `MEDS_DEATH` comes from an order (see [Deaths](#deaths)).
 - **Not extracted:** the telemetry (alarms, 2-second measurements, waveforms; per-admission
     files keyed by file name, far larger than the EMR), `social_hx` (no event times and
     unlabeled Epic category codes), and the medication order date.
+
+### Deaths
+
+The release records no death time, and no discharge destination says died: `Discharge_Destination`
+is home, other, a hospice, an OSU facility or missing, and the admission table has no other
+disposition column (the authors' release code exports none). The one death marker is the Epic order "DISCHARGE DECEASED PATIENT"
+(`orders.PROC_ID` 10228843, extracted as `ORDER//ORDERED//Discharge//10228843`), placed in the
+encounter the patient died in. Like every order it carries only a date, and it sits at 23:59:59, after
+the discharge in most stays. So the spec joins the orders to the admission table by encounter
+(`aCSN` = `ordering_aCSN`) and writes `MEDS_DEATH`, with the encounter's `hadm_id`, at the
+**discharge time** of every encounter that has one. The discharge event keeps its destination. A
+death at the discharge lets a task exclude discharges at which the patient is already dead and count
+in-hospital deaths.
+
+Every order status counts. On the 1.0.0 release (aggregates of a full build):
+
+- 699 such orders sit in 681 of the 29,771 encounters with a discharge (2.3%); fewer than 10 orders
+    have no matching encounter. 679 of the 681 encounters are the patient's last discharge, and fewer
+    than 10 are followed by another admission.
+- 563 of the orders are `Canceled`, 114 `Completed`, 11 `Sent` and 11 have no status. Epic closes
+    open orders when a patient leaves: 22,967 of the 28,454 ordinary "DISCHARGE PATIENT" orders are
+    `Canceled` too. The encounters behave alike whatever the status: with a completed order (114) or
+    only canceled ones (556), fewer than 10 are followed by another admission, 91% and 94% have the
+    order on the discharge date, and 84% and 83% are discharged to a missing destination (`UNK`),
+    15% and 17% to `Other`. Counting only completed orders would drop 83% of the deaths.
+- No other field marks a death: no other code description names death, autopsy, morgue, a
+    coroner or the like, and only 19 text values (flowsheet, lab and order results, 17 patients)
+    do. Discharge destination does not: 564 of the 681 deaths are `UNK` and 115 `Other`, and the
+    hospice destination (65 discharges) is no death.
 
 ### Validation against the release
 
@@ -470,6 +500,16 @@ mechanics, not its agreement with the real release. Never commit raw ALOTT data 
 from it.
 
 ## Breaking changes
+
+### Unreleased
+
+- **In-hospital deaths are `MEDS_DEATH` events** ([#25](https://github.com/rvandewater/ALOTT_MEDS/issues/25)):
+    an encounter with a "DISCHARGE DECEASED PATIENT" order (`ORDER//ORDERED//Discharge//10228843`)
+    gets a `MEDS_DEATH` at its discharge time, with its `hadm_id` (see [Deaths](#deaths)). Before,
+    the dataset had no death events, so mortality labels were all false and death exclusions did
+    nothing. On the 1.0.0 release this adds 681 events for 681 subjects. Every other event and code
+    is unchanged. To migrate, nothing is needed unless a tool assumed ALOTT has no deaths; to
+    reproduce the old output, drop `MEDS_DEATH`.
 
 ### 0.2.0 (2026-11-20)
 

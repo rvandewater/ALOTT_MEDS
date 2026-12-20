@@ -71,6 +71,28 @@ _defaults:
 
 emr-datasets/admission:
   # One row per hospital visit.
+  #
+  # The release has no death time and no discharge destination that says died (the destinations are
+  # home, other, hospice, OSU facilities or missing). The one death marker is the Epic order
+  # "DISCHARGE DECEASED PATIENT" (orders.PROC_ID 10228843, `ORDER//ORDERED//Discharge//10228843`),
+  # placed in the encounter the patient died in. It carries only a date, so the `death` block below
+  # puts MEDS_DEATH at that encounter's discharge time instead: the join counts the encounter's orders
+  # with that PROC_ID (a constant on the left, in the composite key, keeps only those right rows).
+  # Every order status counts. Epic closes open orders when a patient leaves, so most of these orders
+  # are `Canceled`, as are most ordinary "DISCHARGE PATIENT" orders, and on the 1.0.0 release the stays
+  # with a canceled order are deaths as much as those with a completed one (see the README, Deaths).
+  # PROC_ID is numeric in the release, so the constant is an integer.
+  _table:
+    cols:
+      _discharge_deceased_proc_id: "10228843"
+    joins:
+      emr-datasets/orders:
+        left_on: [aCSN, _discharge_deceased_proc_id]
+        right_on: [ordering_aCSN, PROC_ID]
+        # The number of "DISCHARGE DECEASED PATIENT" orders in the encounter (`count` counts the
+        # non-null order dates; it keeps the column's name). Null when there are none.
+        cols:
+          orderingOffsetDate: count
   admission:
     code: f"HOSPITAL_ADMISSION//{$Admission_Type ?? 'UNK'}//{$Admit_Source ?? 'UNK'}"
     time: '$admsnOffset::"%Y-%m-%d %H:%M:%S"'
@@ -90,6 +112,18 @@ emr-datasets/admission:
         description: >-
           f"Hospital discharge; discharged to {$Discharge_Destination ?? 'UNK'} (ALOTT
           admission.Discharge_Destination)"
+  # In-hospital death, at the discharge of an encounter with a "DISCHARGE DECEASED PATIENT" order (see
+  # the join above). Other encounters yield a null code, hence no event. The discharge event keeps its
+  # destination as recorded.
+  death:
+    code: "'MEDS_DEATH' if $orderingOffsetDate > 0"
+    time: '$dischOffset::"%Y-%m-%d %H:%M:%S"'
+    hadm_id: $aCSN
+    _metadata:
+      _self:
+        description: >-
+          'Death in hospital: the encounter has an Epic DISCHARGE DECEASED PATIENT order (ALOTT
+          orders.PROC_ID 10228843, any order status); placed at its discharge time (admission.dischOffset)'
   # Diagnoses are only known at the end of the visit, so they are timed at discharge (as in
   # MIMIC-IV MEDS). The free-text name rides in `text_value` rather than `description`: it is
   # per-visit text, not guaranteed to be a function of the code. No `_metadata` at all (no

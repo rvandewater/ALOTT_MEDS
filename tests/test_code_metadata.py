@@ -42,7 +42,7 @@ def test_every_family_is_described_except_diagnoses():
     assert described == {
         "HOSPITAL_ADMISSION", "HOSPITAL_DISCHARGE", "GENDER", "MARITAL_STATUS", "RACE", "ETHNICITY",
         "LANGUAGE", "BLOOD_TYPE", "ALLERGY", "FLOWSHEET", "ICU_ADMISSION", "ICU_DISCHARGE", "TRANSFER",
-        "MEDICATION", "LAB", "ORDER",
+        "MEDICATION", "LAB", "ORDER", "MEDS_DEATH",
     }  # fmt: skip
 
 
@@ -58,7 +58,7 @@ def test_constant_codes_are_plain_literals():
     literals = 0
     for table, name, event in _events():
         code = event["code"]
-        if "{" in code:
+        if "{" in code or " if " in code:
             continue
         assert re.fullmatch(r"'([A-Z_]+)'", code), (
             f"{table}/{name}: constant code is not a plain literal: {code}"
@@ -68,6 +68,27 @@ def test_constant_codes_are_plain_literals():
         )
         literals += 1
     assert literals == 3
+
+
+def test_death_is_the_discharge_of_an_encounter_with_a_deceased_order():
+    """MEDS_DEATH is a conditional literal on the admission table, at the discharge time, emitted only where
+    the join to `orders` found a "DISCHARGE DECEASED PATIENT" order (PROC_ID 10228843) in the encounter."""
+    cfg = yaml.safe_load(CONFIG_FP.read_text())
+    admission = cfg["emr-datasets/admission"]
+    death = admission["death"]
+    assert death["code"] == "'MEDS_DEATH' if $orderingOffsetDate > 0"
+    assert death["time"] == admission["discharge"]["time"]
+    assert death["hadm_id"] == admission["discharge"]["hadm_id"] == "$aCSN"
+    assert admission["_table"]["cols"] == {"_discharge_deceased_proc_id": "10228843"}
+    join = admission["_table"]["joins"]["emr-datasets/orders"]
+    assert join == {
+        "left_on": ["aCSN", "_discharge_deceased_proc_id"],
+        "right_on": ["ordering_aCSN", "PROC_ID"],
+        "cols": {"orderingOffsetDate": "count"},
+    }
+    # The death is the only MEDS_DEATH and the only conditional code in the spec.
+    conditional = [f"{t}/{n}" for t, n, e in _events() if " if " in e["code"]]
+    assert conditional == ["emr-datasets/admission/death"]
 
 
 def test_unit_metadata_comes_from_the_dose_unit_columns():
