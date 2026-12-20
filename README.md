@@ -515,7 +515,7 @@ from it.
 
 ## Breaking changes
 
-### Unreleased
+### 0.3.0 (2026-12-20)
 
 - **In-hospital deaths are `MEDS_DEATH` events** ([#25](https://github.com/rvandewater/ALOTT_MEDS/issues/25)):
     an encounter with a "DISCHARGE DECEASED PATIENT" order (`ORDER//ORDERED//Discharge//10228843`)
