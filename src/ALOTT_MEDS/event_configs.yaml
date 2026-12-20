@@ -372,7 +372,8 @@ emr-datasets/orders:
   # In-hospital death, at the discharge of the encounter the order was placed in; no event for any
   # other order, or for an order whose encounter has no admission row (null time). PROC_ID is compared
   # as text, so the block works whether the column is read as text or as an integer. Two such orders
-  # in one encounter give the same event once.
+  # in one encounter give the same event once. A death followed by a later admission of the same
+  # subject (fewer than 10 in the release) is kept: the spec does not choose between the two.
   death:
     code: "'MEDS_DEATH' if $PROC_ID::str == '10228843'"
     time: '$dischOffset::"%Y-%m-%d %H:%M:%S"'

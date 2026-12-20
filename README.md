@@ -365,32 +365,44 @@ reads as `pl.Map` and Polars 1 as a list of `key`/`value` structs. The plain ETL
 
 The release records no death time, and no discharge destination says died: `Discharge_Destination`
 is home, other, a hospice, an OSU facility or missing, and the admission table has no other
-disposition column (the authors' release code exports none). The one death marker is the Epic order "DISCHARGE DECEASED PATIENT"
-(`orders.PROC_ID` 10228843, extracted as `ORDER//ORDERED//Discharge//10228843`), placed in the
-encounter the patient died in. Like every order it carries only a date, and it sits at 23:59:59, after
-the discharge in most stays. So the orders table joins each order's encounter discharge time from
-the admission table (`ordering_aCSN` = `aCSN`), and every order with that PROC_ID writes
-`MEDS_DEATH`, with the encounter's `hadm_id`, at that **discharge time** (several orders in one
-encounter give one event; an encounter without an admission row gives none). PROC_ID is compared as
-text, so it does not matter whether the column is read as text or as an integer. The discharge event keeps its destination. A
-death at the discharge lets a task exclude discharges at which the patient is already dead and count
-in-hospital deaths.
+disposition column (the authors' release code exports none). The one death marker is the Epic order
+"DISCHARGE DECEASED PATIENT" (`orders.PROC_ID` 10228843, extracted as
+`ORDER//ORDERED//Discharge//10228843`), placed in the encounter the patient died in. Like every order
+it carries only a date, and it sits at 23:59:59, after the discharge in most stays. So the orders
+table joins each order's encounter discharge time from the admission table (`ordering_aCSN` =
+`aCSN`), and every order with that PROC_ID writes `MEDS_DEATH`, with the encounter's `hadm_id`, at
+that **discharge time** (several orders in one encounter give one event; an encounter without an
+admission row gives none). PROC_ID is compared as text, so it does not matter whether the column is
+read as text or as an integer. The discharge event keeps its destination. A death at the discharge
+lets a task exclude discharges at which the patient is already dead and count in-hospital deaths. In
+96% of the deceased encounters with an ICU stay, the last ICU stay ends at the hospital discharge, so
+the death also sits at its `ICU_DISCHARGE`.
 
-Every order status counts. On the 1.0.0 release (aggregates of a full build):
+Every order status counts. On the 1.0.0 release (aggregates of a full build; counts below 10 are
+shown as fewer than 10, and no figure lets one be worked out):
 
-- 699 such orders sit in 681 of the 29,771 encounters with a discharge (2.3%); fewer than 10 orders
-    have no matching encounter. 679 of the 681 encounters are the patient's last discharge, and fewer
-    than 10 are followed by another admission.
+- 699 such orders sit in 681 of the 29,771 encounters with a discharge (2.3%), and every one of those
+    encounters has an admission row and a discharge time. All but fewer than 10 of the 681 are the
+    patient's last discharge. The death is kept in those few too, so such a subject has events
+    after `MEDS_DEATH`: the order and the later admission contradict each other, and the spec does
+    not choose between them.
+- The death time is the recorded discharge time, which can be a few hours early: in ALOTT,
+    charting often goes on after it. 66% of the deaths' encounters have a flowsheet reading or a
+    medication administration after the discharge time, 43% between 1 and 6 hours after it,
+    against 58% and 31% of the survivors' encounters. Date-only events (results, orders and
+    medication end dates at 23:59:59) also follow the death, often by days, as results come back
+    and orders are closed.
 - 563 of the orders are `Canceled`, 114 `Completed`, 11 `Sent` and 11 have no status. Epic closes
     open orders when a patient leaves: 22,967 of the 28,454 ordinary "DISCHARGE PATIENT" orders are
-    `Canceled` too. The encounters behave alike whatever the status: with a completed order (114) or
-    only canceled ones (556), fewer than 10 are followed by another admission, 91% and 94% have the
-    order on the discharge date, and 84% and 83% are discharged to a missing destination (`UNK`),
-    15% and 17% to `Other`. Counting only completed orders would drop 83% of the deaths.
+    `Canceled` too. The encounters behave alike whatever the status: with a completed
+    order (114) or only canceled ones (556), fewer than 10 are followed by another admission, against
+    23-43% of survivors' discharges, and 91% and 94% have the order on the discharge date. Counting
+    only completed orders would drop 83% of the deaths.
 - No other field marks a death: no other code description names death, autopsy, morgue, a
     coroner or the like, and only 19 text values (flowsheet, lab and order results, 17 patients)
-    do. Discharge destination does not: 564 of the 681 deaths are `UNK` and 115 `Other`, and the
-    hospice destination (65 discharges) is no death.
+    do. Discharge destination does not: the deaths' destinations are mostly missing (`UNK`, 83%,
+    against 84% of all discharges) or `Other` (17%), and the hospice destination (65 discharges)
+    is no death.
 
 ### Validation against the release
 
@@ -512,6 +524,8 @@ from it.
     nothing. On the 1.0.0 release this adds 681 events for 681 subjects. Every other event and code
     is unchanged. To migrate, nothing is needed unless a tool assumed ALOTT has no deaths; to
     reproduce the old output, drop `MEDS_DEATH`.
+- `tests/regression/full_summary_stats.json` regenerated from a full build: one new code, 681
+    subjects with a death, and 681 more measurements; every other count is unchanged.
 
 ### 0.2.0 (2026-11-20)
 
